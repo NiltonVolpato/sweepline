@@ -1,0 +1,297 @@
+import { computeFortuneSweep } from '../core/fortune.ts';
+import { DEFAULT_BOUNDS, colorForSiteIndex, createDefaultSites } from '../core/presets.ts';
+import type { Bounds2D, Site, SweepState } from '../core/types.ts';
+
+export type ViewMode = '3d' | 'flat';
+
+export interface AppSnapshot {
+  readonly sites: readonly Site[];
+  readonly bounds: Bounds2D;
+  readonly sweepY: number;
+  readonly isPlaying: boolean;
+  readonly sweepSpeed: number;
+  readonly hotSiteId: number | null;
+  readonly showVoronoi: boolean;
+  readonly showSiteLabels: boolean;
+  readonly spinEnabled: boolean;
+  readonly showHelp: boolean;
+  readonly viewMode: ViewMode;
+  readonly hasSweepStarted: boolean;
+  readonly sweepState: SweepState;
+}
+
+type Listener = (snapshot: AppSnapshot) => void;
+
+const BOUND_INSET = 0.02;
+
+function clampToBounds(value: number, min: number, max: number): number {
+  return Math.max(min + BOUND_INSET, Math.min(max - BOUND_INSET, value));
+}
+
+export class AppStore {
+  private sites: Site[];
+  private nextSiteId: number;
+  private bounds: Bounds2D;
+  private sweepY: number;
+  private isPlaying = false;
+  private sweepSpeed = 0.36;
+  private hotSiteId: number | null = null;
+  private showVoronoi = true;
+  private showSiteLabels = false;
+  private spinEnabled = false;
+  private showHelp = false;
+  private viewMode: ViewMode = '3d';
+  private hasSweepStarted = false;
+  private sweepState: SweepState;
+  private snapshot: AppSnapshot;
+  private readonly listeners = new Set<Listener>();
+
+  constructor() {
+    this.bounds = { ...DEFAULT_BOUNDS };
+    this.sites = createDefaultSites();
+    this.nextSiteId = this.sites.length + 1;
+    this.sweepY = this.bounds.minY;
+    this.sweepState = computeFortuneSweep(this.sites, this.bounds, this.sweepY);
+    this.snapshot = this.buildSnapshot();
+  }
+
+  getSnapshot(): AppSnapshot {
+    return this.snapshot;
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  addSite(x: number, y: number): number {
+    const id = this.nextSiteId++;
+    const clampedX = clampToBounds(x, this.bounds.minX, this.bounds.maxX);
+    const clampedY = clampToBounds(y, this.bounds.minY, this.bounds.maxY);
+    const newSite: Site = {
+      id,
+      x: clampedX,
+      y: clampedY,
+      color: colorForSiteIndex(id - 1),
+    };
+    this.sites = [...this.sites, newSite];
+    this.recompute(true);
+    return id;
+  }
+
+  moveSite(id: number, x: number, y: number): void {
+    const clampedX = clampToBounds(x, this.bounds.minX, this.bounds.maxX);
+    const clampedY = clampToBounds(y, this.bounds.minY, this.bounds.maxY);
+    let changed = false;
+    this.sites = this.sites.map((site) => {
+      if (site.id !== id) return site;
+      if (site.x === clampedX && site.y === clampedY) return site;
+      changed = true;
+      return { ...site, x: clampedX, y: clampedY };
+    });
+    if (changed) {
+      this.recompute(true);
+    }
+  }
+
+  removeSite(id: number): void {
+    const next = this.sites.filter((site) => site.id !== id);
+    if (next.length === this.sites.length) return;
+    this.sites = next;
+    if (this.hotSiteId === id) {
+      this.hotSiteId = null;
+    }
+    this.recompute(true);
+  }
+
+  clearSites(): void {
+    this.sites = [];
+    this.hotSiteId = null;
+    this.isPlaying = false;
+    this.hasSweepStarted = false;
+    this.sweepY = this.bounds.minY;
+    this.recompute(false);
+  }
+
+  resetSites(): void {
+    this.sites = createDefaultSites();
+    this.nextSiteId = this.sites.length + 1;
+    this.hotSiteId = null;
+    this.isPlaying = false;
+    this.hasSweepStarted = false;
+    this.sweepY = this.bounds.minY;
+    this.recompute(false);
+  }
+
+  setHotSite(id: number | null): void {
+    if (this.hotSiteId === id) return;
+    this.hotSiteId = id;
+    this.emit();
+  }
+
+  togglePlay(): void {
+    if (this.sites.length === 0) return;
+    if (this.isPlaying) {
+      this.isPlaying = false;
+      this.emit();
+      return;
+    }
+    if (this.sweepState.isComplete || this.sweepY >= this.sweepState.maxSweepY - 1e-6) {
+      this.sweepY = this.bounds.minY;
+      this.hasSweepStarted = true;
+      this.isPlaying = true;
+      this.recompute(false);
+      return;
+    }
+    this.hasSweepStarted = true;
+    this.isPlaying = true;
+    this.emit();
+  }
+
+  restartSweep(): void {
+    this.sweepY = this.bounds.minY;
+    this.hasSweepStarted = true;
+    this.isPlaying = this.sites.length > 0;
+    this.recompute(false);
+  }
+
+  resetSweepToStart(): void {
+    this.sweepY = this.bounds.minY;
+    this.isPlaying = false;
+    this.hasSweepStarted = false;
+    this.recompute(false);
+  }
+
+  completeSweep(): void {
+    this.isPlaying = false;
+    this.hasSweepStarted = true;
+    this.sweepY = Infinity;
+    this.recompute(false);
+  }
+
+  setSweepY(y: number): void {
+    this.isPlaying = false;
+    const clamped = Math.max(this.sweepState.minSweepY, Math.min(this.sweepState.maxSweepY, y));
+    this.sweepY = clamped;
+    this.hasSweepStarted = clamped > this.bounds.minY + 1e-6;
+    this.recompute(false);
+  }
+
+  stepNextEvent(): void {
+    this.isPlaying = false;
+    const nextEvent = this.sweepState.eventYs.find((ey) => ey > this.sweepY + 1e-4);
+    if (nextEvent !== undefined) {
+      this.sweepY = Math.min(nextEvent + 1e-4, this.sweepState.maxSweepY);
+      this.hasSweepStarted = true;
+    } else {
+      this.sweepY = this.sweepState.maxSweepY;
+      this.hasSweepStarted = true;
+    }
+    this.recompute(false);
+  }
+
+  stepPrevEvent(): void {
+    this.isPlaying = false;
+    let prevEvent: number | undefined;
+    for (const ey of this.sweepState.eventYs) {
+      if (ey < this.sweepY - 1e-3) {
+        prevEvent = ey;
+      } else {
+        break;
+      }
+    }
+    if (prevEvent !== undefined) {
+      this.sweepY = prevEvent + 1e-4;
+      this.hasSweepStarted = true;
+    } else {
+      this.sweepY = this.bounds.minY;
+      this.hasSweepStarted = false;
+    }
+    this.recompute(false);
+  }
+
+  advanceSweep(dtSeconds: number): void {
+    if (!this.isPlaying) return;
+    const nextY = this.sweepY + this.sweepSpeed * dtSeconds;
+    if (nextY >= this.sweepState.maxSweepY) {
+      this.sweepY = this.sweepState.maxSweepY;
+      this.isPlaying = false;
+      this.recompute(false);
+      return;
+    }
+    this.sweepY = nextY;
+    this.recompute(false);
+  }
+
+  setSweepSpeed(speed: number): void {
+    const clamped = Math.max(0.08, Math.min(2.0, speed));
+    if (this.sweepSpeed === clamped) return;
+    this.sweepSpeed = clamped;
+    this.emit();
+  }
+
+  setShowVoronoi(visible: boolean): void {
+    if (this.showVoronoi === visible) return;
+    this.showVoronoi = visible;
+    this.emit();
+  }
+
+  setShowSiteLabels(visible: boolean): void {
+    if (this.showSiteLabels === visible) return;
+    this.showSiteLabels = visible;
+    this.emit();
+  }
+
+  setSpinEnabled(enabled: boolean): void {
+    if (this.spinEnabled === enabled) return;
+    this.spinEnabled = enabled;
+    this.emit();
+  }
+
+  setShowHelp(visible: boolean): void {
+    if (this.showHelp === visible) return;
+    this.showHelp = visible;
+    this.emit();
+  }
+
+  setViewMode(mode: ViewMode): void {
+    if (this.viewMode === mode) return;
+    this.viewMode = mode;
+    this.emit();
+  }
+
+  private recompute(preserveCompletion: boolean): void {
+    const wasComplete = preserveCompletion && this.sweepState.isComplete;
+    const targetY = wasComplete ? Infinity : this.sweepY;
+    this.sweepState = computeFortuneSweep(this.sites, this.bounds, targetY);
+    this.sweepY = this.sweepState.sweepY;
+    this.emit();
+  }
+
+  private buildSnapshot(): AppSnapshot {
+    return {
+      sites: this.sites,
+      bounds: this.bounds,
+      sweepY: this.sweepY,
+      isPlaying: this.isPlaying,
+      sweepSpeed: this.sweepSpeed,
+      hotSiteId: this.hotSiteId,
+      showVoronoi: this.showVoronoi,
+      showSiteLabels: this.showSiteLabels,
+      spinEnabled: this.spinEnabled,
+      showHelp: this.showHelp,
+      viewMode: this.viewMode,
+      hasSweepStarted: this.hasSweepStarted,
+      sweepState: this.sweepState,
+    };
+  }
+
+  private emit(): void {
+    this.snapshot = this.buildSnapshot();
+    for (const listener of this.listeners) {
+      listener(this.snapshot);
+    }
+  }
+}

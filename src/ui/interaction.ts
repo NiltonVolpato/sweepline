@@ -1,0 +1,210 @@
+import type { ViewportScene } from '../render/scene.ts';
+import type { AppStore } from '../state/store.ts';
+
+const DRAG_THRESHOLD_PX = 4;
+
+function isMacPlatform(): boolean {
+  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+}
+
+function isAddModifier(event: { readonly metaKey: boolean; readonly ctrlKey: boolean }): boolean {
+  return isMacPlatform() ? event.metaKey : event.ctrlKey;
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+export class CanvasInteractionController {
+  private draggingSiteId: number | null = null;
+  private pointerDownPos: { x: number; y: number } | null = null;
+  private pointerDownWasBackground = false;
+  private pointerMoved = false;
+
+  constructor(
+    private readonly scene: ViewportScene,
+    private readonly store: AppStore,
+  ) {
+    const canvas = this.scene.canvas;
+    canvas.addEventListener('pointerdown', this.onPointerDown, true);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+  }
+
+  private onContextMenu = (event: MouseEvent): void => {
+    event.preventDefault();
+  };
+
+  private onPointerDown = (event: PointerEvent): void => {
+    const snapshot = this.store.getSnapshot();
+    const hitSite = this.scene.pickSiteAt(event.clientX, event.clientY, snapshot.sites);
+
+    // Shift+Click or Middle-Click on a site removes it
+    if (hitSite && ((event.button === 0 && event.shiftKey) || event.button === 1)) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.store.removeSite(hitSite.id);
+      return;
+    }
+
+    // Cmd+Click (macOS) / Ctrl+Click (Win/Linux) on ground plane adds a new site
+    if (event.button === 0 && isAddModifier(event) && !event.shiftKey) {
+      const planePoint = this.scene.screenToPlaneXY(event.clientX, event.clientY);
+      if (planePoint) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.store.addSite(planePoint.x, planePoint.y);
+      }
+      return;
+    }
+
+    // Left-click on a site selects it as hot site and begins dragging on z = 0
+    if (event.button === 0 && hitSite) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.store.setHotSite(hitSite.id);
+      this.draggingSiteId = hitSite.id;
+      this.scene.setControlsEnabled(false);
+      this.scene.canvas.classList.add('is-dragging');
+      this.scene.canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+
+    // Track left click on empty background to deselect hot site if it's a click (not orbit drag)
+    if (event.button === 0 && !hitSite) {
+      this.pointerDownPos = { x: event.clientX, y: event.clientY };
+      this.pointerDownWasBackground = true;
+      this.pointerMoved = false;
+    }
+  };
+
+  private onPointerMove = (event: PointerEvent): void => {
+    if (this.draggingSiteId !== null) {
+      const planePoint = this.scene.screenToPlaneXY(event.clientX, event.clientY);
+      if (planePoint) {
+        this.store.moveSite(this.draggingSiteId, planePoint.x, planePoint.y);
+      }
+      return;
+    }
+
+    if (this.pointerDownPos && this.pointerDownWasBackground) {
+      const dx = event.clientX - this.pointerDownPos.x;
+      const dy = event.clientY - this.pointerDownPos.y;
+      if (Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
+        this.pointerMoved = true;
+      }
+    }
+
+    // Update hover cursor over sites
+    if (event.target === this.scene.canvas) {
+      const snapshot = this.store.getSnapshot();
+      const hitSite = this.scene.pickSiteAt(event.clientX, event.clientY, snapshot.sites);
+      this.scene.canvas.classList.toggle('is-site-hover', hitSite !== null);
+      this.scene.canvas.classList.toggle('is-add-mode', isAddModifier(event) && !hitSite);
+    }
+  };
+
+  private onPointerUp = (event: PointerEvent): void => {
+    if (this.draggingSiteId !== null) {
+      this.draggingSiteId = null;
+      this.scene.setControlsEnabled(true);
+      this.scene.canvas.classList.remove('is-dragging');
+      if (this.scene.canvas.hasPointerCapture(event.pointerId)) {
+        this.scene.canvas.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
+
+    if (this.pointerDownWasBackground && !this.pointerMoved && event.button === 0) {
+      this.store.setHotSite(null);
+    }
+    this.pointerDownPos = null;
+    this.pointerDownWasBackground = false;
+    this.pointerMoved = false;
+  };
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (isAddModifier(event)) {
+      this.scene.canvas.classList.add('is-add-mode');
+    }
+
+    if (isEditableElement(event.target)) {
+      return;
+    }
+
+    // Let native button activation handle Space/Enter when a button or menu item has focus
+    const isButtonFocused =
+      document.activeElement instanceof HTMLButtonElement &&
+      (event.key === ' ' || event.key === 'Enter');
+    if (isButtonFocused) {
+      return;
+    }
+
+    const snapshot = this.store.getSnapshot();
+
+    if (event.code === 'Space') {
+      event.preventDefault();
+      this.store.togglePlay();
+      return;
+    }
+
+    if ((event.key === 'Delete' || event.key === 'Backspace') && snapshot.hotSiteId !== null) {
+      event.preventDefault();
+      this.store.removeSite(snapshot.hotSiteId);
+      return;
+    }
+
+    if (event.key === 'Escape' && snapshot.hotSiteId !== null) {
+      this.store.setHotSite(null);
+      return;
+    }
+
+    if (event.key === 'r' || event.key === 'R') {
+      this.store.setViewMode('3d');
+      this.scene.resetView();
+      return;
+    }
+
+    if (event.key === 'f' || event.key === 'F') {
+      const nextMode = snapshot.viewMode === 'flat' ? '3d' : 'flat';
+      this.store.setViewMode(nextMode);
+      this.scene.setViewMode(nextMode);
+      return;
+    }
+
+    if (event.key === 'h' || event.key === 'H') {
+      this.store.setShowHelp(!snapshot.showHelp);
+      return;
+    }
+
+    if (event.key === ']') {
+      this.store.stepNextEvent();
+      return;
+    }
+
+    if (event.key === '[') {
+      this.store.stepPrevEvent();
+    }
+  };
+
+  private onKeyUp = (event: KeyboardEvent): void => {
+    if (!isAddModifier(event)) {
+      this.scene.canvas.classList.remove('is-add-mode');
+    }
+  };
+
+  dispose(): void {
+    const canvas = this.scene.canvas;
+    canvas.removeEventListener('pointerdown', this.onPointerDown, true);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    canvas.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+  }
+}
