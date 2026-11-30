@@ -30,12 +30,13 @@ async function bootstrap(): Promise<void> {
   });
 
   let lastTimeMs = performance.now();
+  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   scene.renderer.setAnimationLoop(() => {
     const now = performance.now();
     const dt = Math.min(0.05, Math.max(0, (now - lastTimeMs) / 1000));
     lastTimeMs = now;
 
-    store.advanceSweep(dt);
+    store.advanceSweep(dt, reducedMotionQuery.matches);
     const snapshot = store.getSnapshot();
     scene.stepFrame(dt, snapshot.spinEnabled);
     hud.updateLabels(snapshot);

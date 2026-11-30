@@ -271,9 +271,19 @@ body {
 }
 
 /* Options Popover Menu (Modern Web Guidance: menu + viewport-aware-dropdowns) */
+.irix-toolbar[hidden] {
+  display: none;
+}
+
+.paraboloid-toolbar .scrubber-wrap input[type='range'] {
+  inline-size: 86px;
+}
+
 .irix-popover {
   padding: 4px;
   min-inline-size: 224px;
+  max-block-size: calc(100dvh - 76px);
+  overflow-y: auto;
   background: var(--irix-surface);
   color: var(--irix-text);
   border: 1px solid var(--irix-border-dark);

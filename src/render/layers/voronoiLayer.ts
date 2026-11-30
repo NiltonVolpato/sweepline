@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { applyStarMap, sampleStarMappedSegment } from '../../core/starMap.ts';
 import type { Point2D } from '../../core/types.ts';
 import type { AppSnapshot } from '../../state/store.ts';
 
@@ -71,7 +72,7 @@ export class VoronoiLayer {
   }
 
   update(snapshot: AppSnapshot): void {
-    const { showVoronoi, hotSiteId, sweepState } = snapshot;
+    const { showVoronoi, hotSiteId, sites, starMapT, sweepState } = snapshot;
     this.group.visible = showVoronoi;
     if (!showVoronoi) return;
 
@@ -81,24 +82,35 @@ export class VoronoiLayer {
     for (const edge of sweepState.edges) {
       if (!edge.clipped) continue;
       const [p0, p1] = edge.clipped;
-      if (edge.status === 'active') {
-        activeCoords.push(p0.x, p0.y, 0.004, p1.x, p1.y, 0.004);
+      const target = edge.status === 'active' ? activeCoords : completedCoords;
+      const z = edge.status === 'active' ? 0.004 : 0.003;
+
+      if (starMapT > 1e-5) {
+        const pts = sampleStarMappedSegment(p0, p1, sites, starMapT, 20);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i]!;
+          const b = pts[i + 1]!;
+          target.push(a.x, a.y, z, b.x, b.y, z);
+        }
       } else {
-        completedCoords.push(p0.x, p0.y, 0.003, p1.x, p1.y, 0.003);
+        target.push(p0.x, p0.y, z, p1.x, p1.y, z);
       }
     }
 
     this.rebuildLineSegments('completed', completedCoords);
     this.rebuildLineSegments('active', activeCoords);
 
-    // Hot-site Voronoi cell fill (visible once sweep has edges or is complete)
+    // Hot-site Voronoi cell fill (fades smoothly during *-map since straight cells curve into hyperbolas)
     const showHotCell =
-      hotSiteId !== null && (sweepState.isComplete || sweepState.edges.length > 0);
+      hotSiteId !== null &&
+      starMapT < 0.98 &&
+      (sweepState.isComplete || sweepState.edges.length > 0);
     if (showHotCell) {
       const cell = sweepState.cellsBySiteId.get(hotSiteId);
       if (cell && cell.length >= 3) {
         this.hotCellMesh.geometry.dispose();
         this.hotCellMesh.geometry = buildPolygonFillGeometry(cell, 0.001);
+        this.hotCellMaterial.opacity = 0.62 * (1 - starMapT);
         this.hotCellMesh.visible = true;
       } else {
         this.hotCellMesh.visible = false;
@@ -107,14 +119,18 @@ export class VoronoiLayer {
       this.hotCellMesh.visible = false;
     }
 
-    // Voronoi vertices inside bounds
-    const visibleVertices = sweepState.vertices.filter(
-      (v) =>
+    // Voronoi vertices (lifted to circle-event heights under *-map)
+    const visibleVertices: Point2D[] = [];
+    for (const v of sweepState.vertices) {
+      if (
         v.x >= snapshot.bounds.minX - 1e-6 &&
         v.x <= snapshot.bounds.maxX + 1e-6 &&
         v.y >= snapshot.bounds.minY - 1e-6 &&
-        v.y <= snapshot.bounds.maxY + 1e-6,
-    );
+        v.y <= snapshot.bounds.maxY + 1e-6
+      ) {
+        visibleVertices.push(starMapT > 1e-5 ? applyStarMap(v, sites, starMapT) : v);
+      }
+    }
     this.rebuildVertices(visibleVertices);
   }
 

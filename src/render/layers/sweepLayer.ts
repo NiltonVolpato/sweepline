@@ -2,7 +2,8 @@ import * as THREE from 'three/webgpu';
 import { Line2 } from 'three/addons/lines/webgpu/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { parabolaY } from '../../core/geometry.ts';
-import type { BeachlineArcSegment, Bounds2D } from '../../core/types.ts';
+import { applyStarMap } from '../../core/starMap.ts';
+import type { BeachlineArcSegment, Bounds2D, Site } from '../../core/types.ts';
 import type { AppSnapshot } from '../../state/store.ts';
 
 const SAMPLES_PER_ARC = 48;
@@ -11,17 +12,21 @@ function sampleArcPositions(
   arc: BeachlineArcSegment,
   sweepY: number,
   bounds: Bounds2D,
+  sites: readonly Site[],
+  starMapT: number,
 ): number[] | null {
   const { site, xStart, xEnd } = arc;
   const d = sweepY - site.y;
 
-  // Degenerate site exactly on the sweepline => draw vertical spike from beachline/bounds up to sweepY
+  // Degenerate site exactly on the sweepline => draw vertical spike up to sweepY
   if (d <= 1e-5) {
     if (site.x < bounds.minX || site.x > bounds.maxX || sweepY < bounds.minY || sweepY > bounds.maxY) {
       return null;
     }
     const bottomY = Math.max(bounds.minY, sweepY - 0.15);
-    return [site.x, bottomY, 0.0055, site.x, Math.min(bounds.maxY, sweepY), 0.0055];
+    const p0 = applyStarMap({ x: site.x, y: bottomY }, sites, starMapT);
+    const p1 = applyStarMap({ x: site.x, y: Math.min(bounds.maxY, sweepY) }, sites, starMapT);
+    return [p0.x, p0.y, 0.0055, p1.x, p1.y, 0.0055];
   }
 
   // Analytically restrict x domain so parabola stays >= bounds.minY (exact termination at bottom border)
@@ -37,14 +42,18 @@ function sampleArcPositions(
     return null;
   }
 
-  const steps = Math.max(6, Math.min(SAMPLES_PER_ARC, Math.ceil(((clampedEnd - clampedStart) / (bounds.maxX - bounds.minX)) * 96)));
+  const steps = Math.max(
+    6,
+    Math.min(SAMPLES_PER_ARC, Math.ceil(((clampedEnd - clampedStart) / (bounds.maxX - bounds.minX)) * 96)),
+  );
   const positions: number[] = [];
 
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const x = clampedStart + t * (clampedEnd - clampedStart);
-    const y = Math.min(bounds.maxY, Math.max(bounds.minY, parabolaY(site, x, sweepY)));
-    positions.push(x, y, 0.0055);
+    const rawY = Math.min(bounds.maxY, Math.max(bounds.minY, parabolaY(site, x, sweepY)));
+    const mapped = starMapT > 1e-5 ? applyStarMap({ x, y: rawY }, sites, starMapT) : { x, y: rawY };
+    positions.push(mapped.x, mapped.y, 0.0055);
   }
 
   return positions;
@@ -103,9 +112,15 @@ export class SweepLayer {
       return;
     }
 
-    // Build each beachline parabolic arc in its site's color
+    // Build each beachline parabolic arc in its site's color (flattening onto sweepY as starMapT -> 1)
     for (const arc of sweepState.beachline) {
-      const positions = sampleArcPositions(arc, sweepState.sweepY, bounds);
+      const positions = sampleArcPositions(
+        arc,
+        sweepState.sweepY,
+        bounds,
+        snapshot.sites,
+        snapshot.starMapT,
+      );
       if (!positions || positions.length < 6) continue;
 
       const geom = new LineGeometry();

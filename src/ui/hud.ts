@@ -1,5 +1,17 @@
+import { serializeSites, serializeVoronoi } from '../core/export.ts';
+import { computeFortuneSweep } from '../core/fortune.ts';
 import type { RendererBackendKind, ViewportScene } from '../render/scene.ts';
 import type { AppSnapshot, AppStore } from '../state/store.ts';
+
+function triggerDownload(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function isMacPlatform(): boolean {
   return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
@@ -104,6 +116,8 @@ export class HudController {
   private readonly btnStepNext: HTMLButtonElement;
   private readonly btnComplete: HTMLButtonElement;
   private readonly scrubber: HTMLInputElement;
+  private readonly paraboloidControls: HTMLElement;
+  private readonly zScaleSlider: HTMLInputElement;
   private readonly btnFlatView: HTMLButtonElement;
   private readonly btnResetView: HTMLButtonElement;
   private readonly btnHelp: HTMLButtonElement;
@@ -127,6 +141,8 @@ export class HudController {
     this.btnStepNext = this.requireElement<HTMLButtonElement>('#btn-step-next');
     this.btnComplete = this.requireElement<HTMLButtonElement>('#btn-complete');
     this.scrubber = this.requireElement<HTMLInputElement>('#sweep-scrubber');
+    this.paraboloidControls = this.requireElement<HTMLElement>('#paraboloid-controls');
+    this.zScaleSlider = this.requireElement<HTMLInputElement>('#zscale-slider');
     this.btnFlatView = this.requireElement<HTMLButtonElement>('#btn-flat-view');
     this.btnResetView = this.requireElement<HTMLButtonElement>('#btn-reset-view');
     this.btnHelp = this.requireElement<HTMLButtonElement>('#btn-help');
@@ -166,6 +182,13 @@ export class HudController {
       showHull,
       showSiteCircumcircles,
       showAllCircumcircles,
+      showParaboloid,
+      showSiteHalfspace,
+      showAllHalfspaces,
+      showSiteCone,
+      showAllCones,
+      starMapEnabled,
+      paraboloid,
       showSiteLabels,
       spinEnabled,
       hotSiteId,
@@ -180,6 +203,11 @@ export class HudController {
     const ratio = Math.max(0, Math.min(1, (sweepState.sweepY - sweepState.minSweepY) / span));
     this.scrubber.value = String(Math.round(ratio * 1000));
 
+    // Contextual Paraboloid Z-Scale slider (visible only when 3D lifting is active)
+    const liftingActive = showParaboloid || showSiteHalfspace || showAllHalfspaces;
+    this.paraboloidControls.hidden = !liftingActive;
+    this.zScaleSlider.value = String(Math.round(paraboloid.zScale * 100));
+
     // Toggle buttons
     this.btnFlatView.setAttribute('aria-pressed', String(viewMode === 'flat'));
     this.btnHelp.setAttribute('aria-pressed', String(showHelp));
@@ -187,10 +215,16 @@ export class HudController {
 
     // Checkable menu items
     this.setMenuChecked('toggle-voronoi', showVoronoi);
+    this.setMenuChecked('toggle-star-map', starMapEnabled);
     this.setMenuChecked('toggle-hull', showHull);
     this.setMenuChecked('toggle-delaunay', showDelaunay);
     this.setMenuChecked('toggle-site-circumcircles', showSiteCircumcircles);
     this.setMenuChecked('toggle-all-circumcircles', showAllCircumcircles);
+    this.setMenuChecked('toggle-site-cone', showSiteCone);
+    this.setMenuChecked('toggle-all-cones', showAllCones);
+    this.setMenuChecked('toggle-site-halfspace', showSiteHalfspace);
+    this.setMenuChecked('toggle-all-halfspaces', showAllHalfspaces);
+    this.setMenuChecked('toggle-paraboloid', showParaboloid);
     this.setMenuChecked('toggle-labels', showSiteLabels);
     this.setMenuChecked('toggle-spin', spinEnabled);
     this.setMenuChecked('toggle-help', showHelp);
@@ -361,6 +395,9 @@ export class HudController {
       case 'toggle-voronoi':
         this.store.setShowVoronoi(!snapshot.showVoronoi);
         break;
+      case 'toggle-star-map':
+        this.store.setStarMapEnabled(!snapshot.starMapEnabled);
+        break;
       case 'toggle-hull':
         this.store.setShowHull(!snapshot.showHull);
         break;
@@ -372,6 +409,21 @@ export class HudController {
         break;
       case 'toggle-all-circumcircles':
         this.store.setShowAllCircumcircles(!snapshot.showAllCircumcircles);
+        break;
+      case 'toggle-site-cone':
+        this.store.setShowSiteCone(!snapshot.showSiteCone);
+        break;
+      case 'toggle-all-cones':
+        this.store.setShowAllCones(!snapshot.showAllCones);
+        break;
+      case 'toggle-site-halfspace':
+        this.store.setShowSiteHalfspace(!snapshot.showSiteHalfspace);
+        break;
+      case 'toggle-all-halfspaces':
+        this.store.setShowAllHalfspaces(!snapshot.showAllHalfspaces);
+        break;
+      case 'toggle-paraboloid':
+        this.store.setShowParaboloid(!snapshot.showParaboloid);
         break;
       case 'restart-sweep':
         this.store.restartSweep();
@@ -394,12 +446,24 @@ export class HudController {
       case 'reset-sites':
         this.store.resetSites();
         break;
+      case 'export-sites':
+        triggerDownload('sweepline-sites.json', serializeSites(snapshot.sites, snapshot.bounds));
+        break;
+      case 'export-voronoi': {
+        const full = computeFortuneSweep(snapshot.sites, snapshot.bounds, Infinity);
+        triggerDownload(
+          'sweepline-voronoi.json',
+          serializeVoronoi(snapshot.sites, snapshot.bounds, full),
+        );
+        break;
+      }
       case 'flat-view':
         this.store.setViewMode('flat');
         this.scene.setViewMode('flat');
         break;
       case 'reset-view':
         this.store.setViewMode('3d');
+        this.store.resetParaboloid();
         this.scene.resetView();
         break;
       default:
@@ -426,6 +490,9 @@ export class HudController {
       const ratio = Number(this.scrubber.value) / 1000;
       this.store.setSweepY(minSweepY + ratio * (maxSweepY - minSweepY));
     });
+    this.zScaleSlider.addEventListener('input', () => {
+      this.store.setParaboloidZScale(Number(this.zScaleSlider.value) / 100);
+    });
 
     this.btnFlatView.addEventListener('click', () => {
       const nextMode = this.store.getSnapshot().viewMode === 'flat' ? '3d' : 'flat';
@@ -434,6 +501,7 @@ export class HudController {
     });
     this.btnResetView.addEventListener('click', () => {
       this.store.setViewMode('3d');
+      this.store.resetParaboloid();
       this.scene.resetView();
     });
     this.btnHelp.addEventListener('click', () => {

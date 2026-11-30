@@ -19,7 +19,9 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export class CanvasInteractionController {
   private draggingSiteId: number | null = null;
+  private draggingParaboloidAxis = false;
   private scalingFrame: FrameEdgeHit | null = null;
+  private scalingParaboloidZ: { startY: number; startScale: number } | null = null;
   private pointerDownPos: { x: number; y: number } | null = null;
   private pointerDownWasBackground = false;
   private pointerMoved = false;
@@ -76,6 +78,45 @@ export class CanvasInteractionController {
       return;
     }
 
+    // Left-click on blue paraboloid axis crosshair drags (x0, y0) in xy
+    const liftingActive =
+      snapshot.showParaboloid || snapshot.showSiteHalfspace || snapshot.showAllHalfspaces;
+    if (
+      event.button === 0 &&
+      !hitSite &&
+      liftingActive &&
+      !event.shiftKey &&
+      !isAddModifier(event) &&
+      this.scene.pickParaboloidAxisAt(event.clientX, event.clientY, snapshot.paraboloid.origin)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.draggingParaboloidAxis = true;
+      this.scene.setControlsEnabled(false);
+      this.scene.setParaboloidAxisHovered(true);
+      this.scene.canvas.style.cursor = 'move';
+      this.scene.canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+
+    // Shift+Drag on orange bounding frame scales paraboloid vertical curvature (z-scale)
+    if (event.button === 0 && !hitSite && event.shiftKey && !isAddModifier(event)) {
+      const frameHit = this.scene.pickFrameEdgeAt(event.clientX, event.clientY, snapshot.bounds);
+      if (frameHit) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.scalingParaboloidZ = {
+          startY: event.clientY,
+          startScale: snapshot.paraboloid.zScale,
+        };
+        this.scene.setControlsEnabled(false);
+        this.scene.setFrameHovered(true);
+        this.scene.canvas.style.cursor = 'ns-resize';
+        this.scene.canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
+
     // Left-click on orange bounding frame starts symmetric xy scaling
     if (event.button === 0 && !hitSite && !event.shiftKey && !isAddModifier(event)) {
       const frameHit = this.scene.pickFrameEdgeAt(event.clientX, event.clientY, snapshot.bounds);
@@ -108,6 +149,21 @@ export class CanvasInteractionController {
       return;
     }
 
+    if (this.draggingParaboloidAxis) {
+      const planePoint = this.scene.screenToPlaneXY(event.clientX, event.clientY);
+      if (planePoint) {
+        this.store.setParaboloidOrigin(planePoint);
+      }
+      return;
+    }
+
+    if (this.scalingParaboloidZ !== null) {
+      const deltaPx = this.scalingParaboloidZ.startY - event.clientY;
+      const nextScale = this.scalingParaboloidZ.startScale * Math.exp(deltaPx * 0.005);
+      this.store.setParaboloidZScale(nextScale);
+      return;
+    }
+
     if (this.scalingFrame !== null) {
       const planePoint = this.scene.screenToPlaneXY(event.clientX, event.clientY);
       if (planePoint) {
@@ -134,11 +190,24 @@ export class CanvasInteractionController {
       this.scene.canvas.classList.toggle('is-site-hover', hitSite !== null);
       this.scene.canvas.classList.toggle('is-add-mode', isAddModifier(event) && !hitSite);
 
+      const liftingActive =
+        snapshot.showParaboloid || snapshot.showSiteHalfspace || snapshot.showAllHalfspaces;
       if (!hitSite && !isAddModifier(event)) {
-        const frameHit = this.scene.pickFrameEdgeAt(event.clientX, event.clientY, snapshot.bounds);
-        this.scene.setFrameHovered(frameHit !== null);
-        this.scene.canvas.style.cursor = frameHit ? frameHit.cursor : '';
+        const hitAxis =
+          liftingActive &&
+          this.scene.pickParaboloidAxisAt(event.clientX, event.clientY, snapshot.paraboloid.origin);
+        this.scene.setParaboloidAxisHovered(hitAxis);
+
+        if (hitAxis) {
+          this.scene.setFrameHovered(false);
+          this.scene.canvas.style.cursor = 'move';
+        } else {
+          const frameHit = this.scene.pickFrameEdgeAt(event.clientX, event.clientY, snapshot.bounds);
+          this.scene.setFrameHovered(frameHit !== null);
+          this.scene.canvas.style.cursor = frameHit ? frameHit.cursor : '';
+        }
       } else {
+        this.scene.setParaboloidAxisHovered(false);
         this.scene.setFrameHovered(false);
         this.scene.canvas.style.cursor = '';
       }
@@ -150,6 +219,28 @@ export class CanvasInteractionController {
       this.draggingSiteId = null;
       this.scene.setControlsEnabled(true);
       this.scene.canvas.classList.remove('is-dragging');
+      if (this.scene.canvas.hasPointerCapture(event.pointerId)) {
+        this.scene.canvas.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
+
+    if (this.draggingParaboloidAxis) {
+      this.draggingParaboloidAxis = false;
+      this.scene.setControlsEnabled(true);
+      this.scene.setParaboloidAxisHovered(false);
+      this.scene.canvas.style.cursor = '';
+      if (this.scene.canvas.hasPointerCapture(event.pointerId)) {
+        this.scene.canvas.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
+
+    if (this.scalingParaboloidZ !== null) {
+      this.scalingParaboloidZ = null;
+      this.scene.setControlsEnabled(true);
+      this.scene.setFrameHovered(false);
+      this.scene.canvas.style.cursor = '';
       if (this.scene.canvas.hasPointerCapture(event.pointerId)) {
         this.scene.canvas.releasePointerCapture(event.pointerId);
       }
@@ -213,6 +304,7 @@ export class CanvasInteractionController {
 
     if (event.key === 'r' || event.key === 'R') {
       this.store.setViewMode('3d');
+      this.store.resetParaboloid();
       this.scene.resetView();
       return;
     }
@@ -241,6 +333,16 @@ export class CanvasInteractionController {
 
     if (event.key === 'u' || event.key === 'U') {
       this.store.setShowHull(!snapshot.showHull);
+      return;
+    }
+
+    if (event.key === 'p' || event.key === 'P') {
+      this.store.setShowParaboloid(!snapshot.showParaboloid);
+      return;
+    }
+
+    if (event.key === 'm' || event.key === 'M') {
+      this.store.setStarMapEnabled(!snapshot.starMapEnabled);
       return;
     }
 

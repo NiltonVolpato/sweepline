@@ -39,6 +39,9 @@
               <button type="button" data-action="complete-sweep">
                 Show completed Voronoi
               </button>
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-star-map">
+                Apply *-map <span class="hint" aria-hidden="true">M</span>
+              </button>
               <hr />
               <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-hull">
                 2D convex hull <span class="hint" aria-hidden="true">U</span>
@@ -51,6 +54,22 @@
               </button>
               <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-all-circumcircles">
                 All circumcircles
+              </button>
+              <hr />
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-site-cone">
+                Site cone
+              </button>
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-all-cones">
+                All cones
+              </button>
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-site-halfspace">
+                Site halfspace
+              </button>
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-all-halfspaces">
+                All halfspaces
+              </button>
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-paraboloid">
+                Paraboloid <span class="hint" aria-hidden="true">P</span>
               </button>
               <hr />
               <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-labels">
@@ -68,6 +87,12 @@
               </button>
               <button type="button" data-action="reset-sites">
                 Restore default 10 sites
+              </button>
+              <button type="button" data-action="export-sites">
+                Write sites (.json)
+              </button>
+              <button type="button" data-action="export-voronoi">
+                Write Voronoi (.json)
               </button>
               <hr />
               <button type="button" data-action="flat-view">
@@ -137,6 +162,26 @@
               />
             </label>
           </div>
+
+          <div
+            id="paraboloid-controls"
+            class="irix-toolbar paraboloid-toolbar"
+            aria-label="Paraboloid curvature controls"
+            hidden
+          >
+            <label class="scrubber-wrap" title="Adjust paraboloid curvature z-scale (or Shift+Drag orange frame)">
+              <span class="scrubber-label">Z-Scale</span>
+              <input
+                id="zscale-slider"
+                type="range"
+                min="25"
+                max="350"
+                value="145"
+                step="1"
+                aria-label="Paraboloid vertical curvature scale"
+              />
+            </label>
+          </div>
         </div>
 
         <div class="top-right">
@@ -187,9 +232,9 @@
       <footer class="bottom-bar">
         <section id="help-banner" class="help-banner" aria-label="Interaction reference" hidden>
           <div class="help-grid">
-            <div><strong class="help-key">Sites &amp; Frame:</strong> Left-click site to select &amp; drag · <span data-mod-key>Cmd</span>+Click plane to add · Shift+Click (or Delete) to remove · Drag orange border to scale xy symmetrically</div>
-            <div><strong class="help-key">Camera:</strong> Drag background to orbit 3D (including underneath z=0) · Right-drag to pan · Scroll/pinch to zoom · Click background to deselect</div>
-            <div><strong class="help-key">Shortcuts:</strong> Space Play/Pause · [ / ] Step events · V Voronoi · D Delaunay · U 2D Hull · F Flat view · R Reset view · H Help</div>
+            <div><strong class="help-key">Sites &amp; Frame:</strong> Left-click site to select &amp; drag · <span data-mod-key>Cmd</span>+Click plane to add · Shift+Click (or Delete) to remove · Drag orange border to scale xy (Shift+Drag for paraboloid z-scale)</div>
+            <div><strong class="help-key">3D Lifting &amp; Camera:</strong> Drag blue paraboloid crosshair to move axis (x₀, y₀) · Drag background to orbit 3D (including underneath z=0) · Right-drag pan · Scroll zoom</div>
+            <div><strong class="help-key">Shortcuts:</strong> Space Play/Pause · [ / ] Step · M *-map · V Voronoi · D Delaunay · U 2D Hull · P Paraboloid · F Flat view · R Reset · H Help</div>
           </div>
         </section>
 

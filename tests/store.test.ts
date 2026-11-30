@@ -104,4 +104,37 @@ describe('AppStore state transitions', () => {
       expect(Math.abs(site.y)).toBeLessThan(clamped.maxY);
     }
   });
+
+  it('animates *-map smoothly and manages Milestone 3 paraboloid/halfspace/cone state', () => {
+    const store = new AppStore();
+    store.setShowParaboloid(true);
+    store.setShowAllHalfspaces(true);
+    store.setShowSiteHalfspace(true);
+    store.setShowSiteCone(true);
+    store.setShowAllCones(true);
+    store.setParaboloidOrigin({ x: 0.4, y: -0.3 });
+    store.setParaboloidZScale(1.4);
+
+    const s1 = store.getSnapshot();
+    expect(s1.showParaboloid).toBe(true);
+    expect(s1.showAllHalfspaces).toBe(true);
+    expect(s1.paraboloid.origin).toEqual({ x: 0.4, y: -0.3 });
+    expect(s1.paraboloid.zScale).toBeCloseTo(1.4, 6);
+
+    store.setStarMapEnabled(true);
+    store.advanceSweep(0.275, false);
+    expect(store.getSnapshot().starMapT).toBeGreaterThan(0.4);
+    expect(store.getSnapshot().starMapT).toBeLessThan(0.6);
+
+    store.advanceSweep(0.5, false);
+    expect(store.getSnapshot().starMapT).toBeCloseTo(1, 6);
+
+    // Reduced motion snaps immediately
+    store.setStarMapEnabled(false);
+    store.advanceSweep(0.016, true);
+    expect(store.getSnapshot().starMapT).toBe(0);
+
+    store.resetParaboloid();
+    expect(store.getSnapshot().paraboloid.origin).toEqual({ x: 0, y: 0 });
+  });
 });

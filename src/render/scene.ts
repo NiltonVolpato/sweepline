@@ -3,9 +3,12 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Bounds2D, Point2D, Site } from '../core/types.ts';
 import type { AppSnapshot, ViewMode } from '../state/store.ts';
 import { CircumcirclesLayer } from './layers/circumcirclesLayer.ts';
+import { ConesLayer } from './layers/conesLayer.ts';
 import { DelaunayLayer } from './layers/delaunayLayer.ts';
 import { FrameLayer } from './layers/frameLayer.ts';
+import { HalfspacesLayer } from './layers/halfspacesLayer.ts';
 import { HullLayer } from './layers/hullLayer.ts';
+import { ParaboloidLayer } from './layers/paraboloidLayer.ts';
 import { SitesLayer } from './layers/sitesLayer.ts';
 import { SweepLayer } from './layers/sweepLayer.ts';
 import { VoronoiLayer } from './layers/voronoiLayer.ts';
@@ -46,6 +49,9 @@ export class ViewportScene {
   private readonly hullLayer = new HullLayer();
   private readonly sweepLayer = new SweepLayer();
   private readonly sitesLayer = new SitesLayer();
+  private readonly conesLayer = new ConesLayer();
+  private readonly paraboloidLayer = new ParaboloidLayer();
+  private readonly halfspacesLayer = new HalfspacesLayer();
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
@@ -118,6 +124,9 @@ export class ViewportScene {
     this.scene.add(this.hullLayer.group);
     this.scene.add(this.sweepLayer.group);
     this.scene.add(this.sitesLayer.group);
+    this.scene.add(this.conesLayer.group);
+    this.scene.add(this.paraboloidLayer.group);
+    this.scene.add(this.halfspacesLayer.group);
 
     this.renderer.setSize(width, height, false);
 
@@ -145,10 +154,34 @@ export class ViewportScene {
     this.hullLayer.update(snapshot);
     this.sweepLayer.update(snapshot);
     this.sitesLayer.update(snapshot);
+    this.conesLayer.update(snapshot);
+    this.paraboloidLayer.update(snapshot);
+    this.halfspacesLayer.update(snapshot);
   }
 
   setFrameHovered(hovered: boolean): void {
     this.frameLayer.setHovered(hovered);
+  }
+
+  setParaboloidAxisHovered(hovered: boolean): void {
+    this.paraboloidLayer.setAxisHovered(hovered);
+  }
+
+  /**
+   * Screen-space proximity hit-test for the draggable blue paraboloid axis crosshair at (x0, y0, 0).
+   */
+  pickParaboloidAxisAt(
+    clientX: number,
+    clientY: number,
+    origin: Point2D,
+    radiusPx = 18,
+  ): boolean {
+    const rect = this.canvas.getBoundingClientRect();
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    const projected = this.projectToScreen(origin, 0.005);
+    if (!projected.visible) return false;
+    return Math.hypot(projected.x - localX, projected.y - localY) <= radiusPx;
   }
 
   setViewMode(mode: ViewMode): void {
@@ -353,6 +386,9 @@ export class ViewportScene {
     this.hullLayer.dispose();
     this.sweepLayer.dispose();
     this.sitesLayer.dispose();
+    this.conesLayer.dispose();
+    this.paraboloidLayer.dispose();
+    this.halfspacesLayer.dispose();
     this.renderer.dispose();
   }
 }

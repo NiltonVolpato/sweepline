@@ -1,6 +1,7 @@
 import { computeFortuneSweep } from '../core/fortune.ts';
+import { DEFAULT_PARABOLOID_PARAMS, type ParaboloidParams } from '../core/lifting.ts';
 import { DEFAULT_BOUNDS, colorForSiteIndex, createDefaultSites } from '../core/presets.ts';
-import type { Bounds2D, Site, SweepState } from '../core/types.ts';
+import type { Bounds2D, Point2D, Site, SweepState } from '../core/types.ts';
 
 export type ViewMode = '3d' | 'flat';
 
@@ -16,6 +17,14 @@ export interface AppSnapshot {
   readonly showHull: boolean;
   readonly showSiteCircumcircles: boolean;
   readonly showAllCircumcircles: boolean;
+  readonly showParaboloid: boolean;
+  readonly showSiteHalfspace: boolean;
+  readonly showAllHalfspaces: boolean;
+  readonly showSiteCone: boolean;
+  readonly showAllCones: boolean;
+  readonly starMapEnabled: boolean;
+  readonly starMapT: number;
+  readonly paraboloid: ParaboloidParams;
   readonly showSiteLabels: boolean;
   readonly spinEnabled: boolean;
   readonly showHelp: boolean;
@@ -45,6 +54,17 @@ export class AppStore {
   private showHull = false;
   private showSiteCircumcircles = false;
   private showAllCircumcircles = false;
+  private showParaboloid = false;
+  private showSiteHalfspace = false;
+  private showAllHalfspaces = false;
+  private showSiteCone = false;
+  private showAllCones = false;
+  private starMapEnabled = false;
+  private starMapT = 0;
+  private paraboloid: ParaboloidParams = {
+    ...DEFAULT_PARABOLOID_PARAMS,
+    origin: { ...DEFAULT_PARABOLOID_PARAMS.origin },
+  };
   private showSiteLabels = false;
   private spinEnabled = false;
   private showHelp = false;
@@ -221,17 +241,40 @@ export class AppStore {
     this.recompute(false);
   }
 
-  advanceSweep(dtSeconds: number): void {
-    if (!this.isPlaying) return;
-    const nextY = this.sweepY + this.sweepSpeed * dtSeconds;
-    if (nextY >= this.sweepState.maxSweepY) {
-      this.sweepY = this.sweepState.maxSweepY;
-      this.isPlaying = false;
+  advanceSweep(dtSeconds: number, reducedMotion = false): void {
+    let emitted = false;
+
+    // Smoothly animate *-map morph parameter t toward 0 or 1
+    const targetStarT = this.starMapEnabled ? 1 : 0;
+    if (Math.abs(this.starMapT - targetStarT) > 1e-4) {
+      if (reducedMotion) {
+        this.starMapT = targetStarT;
+      } else {
+        const rate = 1 / 0.55;
+        const delta = targetStarT > this.starMapT ? rate * dtSeconds : -rate * dtSeconds;
+        this.starMapT =
+          targetStarT > this.starMapT
+            ? Math.min(1, this.starMapT + delta)
+            : Math.max(0, this.starMapT + delta);
+      }
+      emitted = true;
+    }
+
+    if (this.isPlaying) {
+      const nextY = this.sweepY + this.sweepSpeed * dtSeconds;
+      if (nextY >= this.sweepState.maxSweepY) {
+        this.sweepY = this.sweepState.maxSweepY;
+        this.isPlaying = false;
+      } else {
+        this.sweepY = nextY;
+      }
       this.recompute(false);
       return;
     }
-    this.sweepY = nextY;
-    this.recompute(false);
+
+    if (emitted) {
+      this.emit();
+    }
   }
 
   setSweepSpeed(speed: number): void {
@@ -268,6 +311,73 @@ export class AppStore {
   setShowAllCircumcircles(visible: boolean): void {
     if (this.showAllCircumcircles === visible) return;
     this.showAllCircumcircles = visible;
+    this.emit();
+  }
+
+  setShowParaboloid(visible: boolean): void {
+    if (this.showParaboloid === visible) return;
+    this.showParaboloid = visible;
+    this.emit();
+  }
+
+  setShowSiteHalfspace(visible: boolean): void {
+    if (this.showSiteHalfspace === visible) return;
+    this.showSiteHalfspace = visible;
+    this.emit();
+  }
+
+  setShowAllHalfspaces(visible: boolean): void {
+    if (this.showAllHalfspaces === visible) return;
+    this.showAllHalfspaces = visible;
+    this.emit();
+  }
+
+  setShowSiteCone(visible: boolean): void {
+    if (this.showSiteCone === visible) return;
+    this.showSiteCone = visible;
+    this.emit();
+  }
+
+  setShowAllCones(visible: boolean): void {
+    if (this.showAllCones === visible) return;
+    this.showAllCones = visible;
+    this.emit();
+  }
+
+  setStarMapEnabled(enabled: boolean): void {
+    if (this.starMapEnabled === enabled) return;
+    this.starMapEnabled = enabled;
+    this.emit();
+  }
+
+  setParaboloidOrigin(origin: Point2D): void {
+    const clampedX = Math.max(-2.5, Math.min(2.5, origin.x));
+    const clampedY = Math.max(-2.5, Math.min(2.5, origin.y));
+    if (
+      Math.abs(this.paraboloid.origin.x - clampedX) < 1e-6 &&
+      Math.abs(this.paraboloid.origin.y - clampedY) < 1e-6
+    ) {
+      return;
+    }
+    this.paraboloid = {
+      ...this.paraboloid,
+      origin: { x: clampedX, y: clampedY },
+    };
+    this.emit();
+  }
+
+  setParaboloidZScale(zScale: number): void {
+    const clamped = Math.max(0.25, Math.min(3.5, zScale));
+    if (Math.abs(this.paraboloid.zScale - clamped) < 1e-6) return;
+    this.paraboloid = { ...this.paraboloid, zScale: clamped };
+    this.emit();
+  }
+
+  resetParaboloid(): void {
+    this.paraboloid = {
+      ...DEFAULT_PARABOLOID_PARAMS,
+      origin: { ...DEFAULT_PARABOLOID_PARAMS.origin },
+    };
     this.emit();
   }
 
@@ -360,6 +470,14 @@ export class AppStore {
       showHull: this.showHull,
       showSiteCircumcircles: this.showSiteCircumcircles,
       showAllCircumcircles: this.showAllCircumcircles,
+      showParaboloid: this.showParaboloid,
+      showSiteHalfspace: this.showSiteHalfspace,
+      showAllHalfspaces: this.showAllHalfspaces,
+      showSiteCone: this.showSiteCone,
+      showAllCones: this.showAllCones,
+      starMapEnabled: this.starMapEnabled,
+      starMapT: this.starMapT,
+      paraboloid: this.paraboloid,
       showSiteLabels: this.showSiteLabels,
       spinEnabled: this.spinEnabled,
       showHelp: this.showHelp,
