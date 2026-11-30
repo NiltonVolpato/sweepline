@@ -3,9 +3,11 @@ import { Line2 } from 'three/addons/lines/webgpu/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import type { Bounds2D } from '../../core/types.ts';
 
+const FRAME_COLOR = 0xd99b26;
+const FRAME_HOVER_COLOR = 0xf5c042;
+
 export class FrameLayer {
   readonly group = new THREE.Group();
-  private readonly planeMesh: THREE.Mesh;
   private readonly frameLine: Line2;
   private readonly frameMaterial: THREE.Line2NodeMaterial;
   private lastBoundsKey = '';
@@ -13,21 +15,9 @@ export class FrameLayer {
   constructor() {
     this.group.name = 'FrameLayer';
 
-    const planeGeom = new THREE.PlaneGeometry(2, 2);
-    const planeMat = new THREE.MeshBasicMaterial({
-      color: 0x7a807b,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: 2,
-      polygonOffsetUnits: 2,
-    });
-    this.planeMesh = new THREE.Mesh(planeGeom, planeMat);
-    this.planeMesh.position.z = -0.002;
-    this.group.add(this.planeMesh);
-
     const frameGeom = new LineGeometry();
     this.frameMaterial = new THREE.Line2NodeMaterial({
-      color: 0xd99b26,
+      color: FRAME_COLOR,
       linewidth: 3.5,
       worldUnits: false,
     });
@@ -36,18 +26,14 @@ export class FrameLayer {
     this.group.add(this.frameLine);
   }
 
+  setHovered(hovered: boolean): void {
+    this.frameMaterial.color.setHex(hovered ? FRAME_HOVER_COLOR : FRAME_COLOR);
+  }
+
   update(bounds: Bounds2D): void {
     const key = `${bounds.minX}:${bounds.maxX}:${bounds.minY}:${bounds.maxY}`;
     if (key === this.lastBoundsKey) return;
     this.lastBoundsKey = key;
-
-    const width = bounds.maxX - bounds.minX;
-    const height = bounds.maxY - bounds.minY;
-    const cx = 0.5 * (bounds.minX + bounds.maxX);
-    const cy = 0.5 * (bounds.minY + bounds.maxY);
-
-    this.planeMesh.position.set(cx, cy, -0.002);
-    this.planeMesh.scale.set(width / 2, height / 2, 1);
 
     const newGeom = new LineGeometry();
     newGeom.setPositions([
@@ -62,8 +48,6 @@ export class FrameLayer {
   }
 
   dispose(): void {
-    this.planeMesh.geometry.dispose();
-    (this.planeMesh.material as THREE.Material).dispose();
     this.frameLine.geometry.dispose();
     this.frameMaterial.dispose();
   }

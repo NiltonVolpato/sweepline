@@ -1,3 +1,4 @@
+import { computePlanarDuals } from './duals.ts';
 import {
   breakpointX,
   circumcircle,
@@ -395,6 +396,7 @@ function runFortuneEngine(
       y: event.center.y,
       eventY: event.y,
       siteIds: event.siteIds,
+      incidentSiteIds: event.siteIds,
     };
     rawVertices.push(vertex);
 
@@ -511,16 +513,50 @@ function runFortuneEngine(
     }
   }
 
-  // Deduplicate coincident Voronoi vertices (occurs for 4+ co-circular sites)
-  const vertices: VoronoiVertex[] = [];
+  // Deduplicate coincident Voronoi vertices (occurs for 4+ co-circular sites),
+  // merging all incident site IDs sorted CCW around the circumcenter.
+  const siteLookup = new Map<number, Site>(uniqueSites.map((s) => [s.id, s]));
+  const vertexClusters: {
+    x: number;
+    y: number;
+    eventY: number;
+    siteIds: readonly [number, number, number];
+    incidentSet: Set<number>;
+  }[] = [];
+
   for (const v of rawVertices) {
-    const alreadyExists = vertices.some(
-      (existing) => Math.hypot(existing.x - v.x, existing.y - v.y) < VERTEX_MERGE_EPS,
+    const existing = vertexClusters.find(
+      (cluster) => Math.hypot(cluster.x - v.x, cluster.y - v.y) < VERTEX_MERGE_EPS,
     );
-    if (!alreadyExists) {
-      vertices.push(v);
+    if (existing) {
+      for (const id of v.siteIds) {
+        existing.incidentSet.add(id);
+      }
+    } else {
+      vertexClusters.push({
+        x: v.x,
+        y: v.y,
+        eventY: v.eventY,
+        siteIds: v.siteIds,
+        incidentSet: new Set(v.siteIds),
+      });
     }
   }
+
+  const vertices: VoronoiVertex[] = vertexClusters.map((cluster) => {
+    const incidentSiteIds = [...cluster.incidentSet].sort((idA, idB) => {
+      const a = siteLookup.get(idA)!;
+      const b = siteLookup.get(idB)!;
+      return Math.atan2(a.y - cluster.y, a.x - cluster.x) - Math.atan2(b.y - cluster.y, b.x - cluster.x);
+    });
+    return {
+      x: cluster.x,
+      y: cluster.y,
+      eventY: cluster.eventY,
+      siteIds: cluster.siteIds,
+      incidentSiteIds,
+    };
+  });
 
   // Convert MutableEdges to public VoronoiEdges with clipped geometry
   const edges: VoronoiEdge[] = [];
@@ -655,6 +691,8 @@ export function computeFortuneSweep(
     cellsBySiteId.set(site.id, computeClippedVoronoiCell(site, neighborPoints, bounds));
   }
 
+  const duals = computePlanarDuals(uniqueSites, full.vertices);
+
   const unboundedEdgeCount = active.edges.filter(
     (edge) => edge.status === 'unbounded' || edge.status === 'active',
   ).length;
@@ -670,6 +708,7 @@ export function computeFortuneSweep(
     eventYs: full.eventYs,
     neighborsBySiteId,
     cellsBySiteId,
+    duals,
     stats: {
       siteCount: uniqueSites.length,
       voronoiVertexCount: active.vertices.length,

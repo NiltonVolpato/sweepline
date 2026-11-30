@@ -1,4 +1,4 @@
-import type { ViewportScene } from '../render/scene.ts';
+import type { FrameEdgeHit, ViewportScene } from '../render/scene.ts';
 import type { AppStore } from '../state/store.ts';
 
 const DRAG_THRESHOLD_PX = 4;
@@ -19,6 +19,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export class CanvasInteractionController {
   private draggingSiteId: number | null = null;
+  private scalingFrame: FrameEdgeHit | null = null;
   private pointerDownPos: { x: number; y: number } | null = null;
   private pointerDownWasBackground = false;
   private pointerMoved = false;
@@ -75,6 +76,21 @@ export class CanvasInteractionController {
       return;
     }
 
+    // Left-click on orange bounding frame starts symmetric xy scaling
+    if (event.button === 0 && !hitSite && !event.shiftKey && !isAddModifier(event)) {
+      const frameHit = this.scene.pickFrameEdgeAt(event.clientX, event.clientY, snapshot.bounds);
+      if (frameHit) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.scalingFrame = frameHit;
+        this.scene.setControlsEnabled(false);
+        this.scene.setFrameHovered(true);
+        this.scene.canvas.style.cursor = frameHit.cursor;
+        this.scene.canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
+
     // Track left click on empty background to deselect hot site if it's a click (not orbit drag)
     if (event.button === 0 && !hitSite) {
       this.pointerDownPos = { x: event.clientX, y: event.clientY };
@@ -92,6 +108,17 @@ export class CanvasInteractionController {
       return;
     }
 
+    if (this.scalingFrame !== null) {
+      const planePoint = this.scene.screenToPlaneXY(event.clientX, event.clientY);
+      if (planePoint) {
+        const current = this.store.getSnapshot().bounds;
+        const nextHalfX = this.scalingFrame.scaleX ? Math.abs(planePoint.x) : current.maxX;
+        const nextHalfY = this.scalingFrame.scaleY ? Math.abs(planePoint.y) : current.maxY;
+        this.store.scaleBoundsSymmetric(nextHalfX, nextHalfY);
+      }
+      return;
+    }
+
     if (this.pointerDownPos && this.pointerDownWasBackground) {
       const dx = event.clientX - this.pointerDownPos.x;
       const dy = event.clientY - this.pointerDownPos.y;
@@ -100,12 +127,21 @@ export class CanvasInteractionController {
       }
     }
 
-    // Update hover cursor over sites
+    // Update hover cursor over sites or orange bounding frame
     if (event.target === this.scene.canvas) {
       const snapshot = this.store.getSnapshot();
       const hitSite = this.scene.pickSiteAt(event.clientX, event.clientY, snapshot.sites);
       this.scene.canvas.classList.toggle('is-site-hover', hitSite !== null);
       this.scene.canvas.classList.toggle('is-add-mode', isAddModifier(event) && !hitSite);
+
+      if (!hitSite && !isAddModifier(event)) {
+        const frameHit = this.scene.pickFrameEdgeAt(event.clientX, event.clientY, snapshot.bounds);
+        this.scene.setFrameHovered(frameHit !== null);
+        this.scene.canvas.style.cursor = frameHit ? frameHit.cursor : '';
+      } else {
+        this.scene.setFrameHovered(false);
+        this.scene.canvas.style.cursor = '';
+      }
     }
   };
 
@@ -114,6 +150,17 @@ export class CanvasInteractionController {
       this.draggingSiteId = null;
       this.scene.setControlsEnabled(true);
       this.scene.canvas.classList.remove('is-dragging');
+      if (this.scene.canvas.hasPointerCapture(event.pointerId)) {
+        this.scene.canvas.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
+
+    if (this.scalingFrame !== null) {
+      this.scalingFrame = null;
+      this.scene.setControlsEnabled(true);
+      this.scene.setFrameHovered(false);
+      this.scene.canvas.style.cursor = '';
       if (this.scene.canvas.hasPointerCapture(event.pointerId)) {
         this.scene.canvas.releasePointerCapture(event.pointerId);
       }
@@ -179,6 +226,21 @@ export class CanvasInteractionController {
 
     if (event.key === 'h' || event.key === 'H') {
       this.store.setShowHelp(!snapshot.showHelp);
+      return;
+    }
+
+    if (event.key === 'v' || event.key === 'V') {
+      this.store.setShowVoronoi(!snapshot.showVoronoi);
+      return;
+    }
+
+    if (event.key === 'd' || event.key === 'D') {
+      this.store.setShowDelaunay(!snapshot.showDelaunay);
+      return;
+    }
+
+    if (event.key === 'u' || event.key === 'U') {
+      this.store.setShowHull(!snapshot.showHull);
       return;
     }
 

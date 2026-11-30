@@ -5,29 +5,40 @@ import type { AppSnapshot } from '../../state/store.ts';
 const HOT_SITE_COLOR = 0xffe44d; // Yellow
 const NEIGHBOR_SITE_COLOR = 0x8cd6ff; // Light blue
 const OTHER_SITE_COLOR = 0x264886; // Dark blue
-const SITE_RADIUS = 0.024;
+const SITE_RADIUS = 0.025;
+const BIPYRAMID_Z_SCALE = 2.6;
 
 export class SitesLayer {
   readonly group = new THREE.Group();
-  private readonly sphereGeometry: THREE.SphereGeometry;
-  private readonly rimGeometry: THREE.RingGeometry;
-  private readonly rimMaterial: THREE.MeshBasicMaterial;
+  private readonly bipyramidGeometry: THREE.OctahedronGeometry;
+  private readonly edgeGeometry: THREE.EdgesGeometry;
+  private readonly edgeMaterial: THREE.LineBasicMaterial;
   private readonly hotRingGeometry: THREE.RingGeometry;
   private readonly hotRingMaterial: THREE.MeshBasicMaterial;
   private readonly hotRingMesh: THREE.Mesh;
-  private readonly siteMeshes = new Map<number, { mesh: THREE.Mesh; rim: THREE.Mesh; material: THREE.MeshStandardMaterial }>();
+  private readonly siteMeshes = new Map<
+    number,
+    { mesh: THREE.Mesh; outline: THREE.LineSegments; material: THREE.MeshStandardMaterial }
+  >();
 
   constructor() {
     this.group.name = 'SitesLayer';
-    this.sphereGeometry = new THREE.SphereGeometry(SITE_RADIUS, 16, 12);
-    this.rimGeometry = new THREE.RingGeometry(SITE_RADIUS * 0.95, SITE_RADIUS * 1.25, 20);
-    this.rimMaterial = new THREE.MeshBasicMaterial({
-      color: 0x1b2022,
-      side: THREE.DoubleSide,
+
+    // Symmetric vertical 8-facet octahedral bipyramid centered on z = 0 (visible from above, side, and below)
+    this.bipyramidGeometry = new THREE.OctahedronGeometry(SITE_RADIUS, 0);
+    this.bipyramidGeometry.scale(1, 1, BIPYRAMID_Z_SCALE);
+    this.bipyramidGeometry.computeVertexNormals();
+
+    this.edgeGeometry = new THREE.EdgesGeometry(this.bipyramidGeometry);
+    this.edgeMaterial = new THREE.LineBasicMaterial({
+      color: 0x1b2024,
+      transparent: true,
+      opacity: 0.65,
     });
+
     this.hotRingGeometry = new THREE.RingGeometry(SITE_RADIUS * 1.45, SITE_RADIUS * 1.9, 24);
     this.hotRingMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffe44d,
+      color: HOT_SITE_COLOR,
       side: THREE.DoubleSide,
     });
     this.hotRingMesh = new THREE.Mesh(this.hotRingGeometry, this.hotRingMaterial);
@@ -40,11 +51,10 @@ export class SitesLayer {
     const neighbors = hotSiteId !== null ? sweepState.neighborsBySiteId.get(hotSiteId) : undefined;
     const activeIds = new Set<number>(sites.map((s) => s.id));
 
-    // Remove deleted sites
     for (const [id, entry] of this.siteMeshes) {
       if (!activeIds.has(id)) {
         this.group.remove(entry.mesh);
-        this.group.remove(entry.rim);
+        this.group.remove(entry.outline);
         entry.material.dispose();
         this.siteMeshes.delete(id);
       }
@@ -57,14 +67,15 @@ export class SitesLayer {
       if (!entry) {
         const material = new THREE.MeshStandardMaterial({
           color: site.color,
-          roughness: 0.42,
+          roughness: 0.36,
           metalness: 0.08,
+          flatShading: true,
         });
-        const mesh = new THREE.Mesh(this.sphereGeometry, material);
-        const rim = new THREE.Mesh(this.rimGeometry, this.rimMaterial);
+        const mesh = new THREE.Mesh(this.bipyramidGeometry, material);
+        const outline = new THREE.LineSegments(this.edgeGeometry, this.edgeMaterial);
         this.group.add(mesh);
-        this.group.add(rim);
-        entry = { mesh, rim, material };
+        this.group.add(outline);
+        entry = { mesh, outline, material };
         this.siteMeshes.set(site.id, entry);
       }
 
@@ -72,8 +83,8 @@ export class SitesLayer {
       if (isHot) {
         hotSite = site;
         entry.material.color.setHex(HOT_SITE_COLOR);
-        entry.mesh.scale.setScalar(1.25);
-        entry.rim.scale.setScalar(1.25);
+        entry.mesh.scale.setScalar(1.22);
+        entry.outline.scale.setScalar(1.22);
       } else if (hotSiteId !== null) {
         if (neighbors?.has(site.id)) {
           entry.material.color.setHex(NEIGHBOR_SITE_COLOR);
@@ -81,19 +92,19 @@ export class SitesLayer {
           entry.material.color.setHex(OTHER_SITE_COLOR);
         }
         entry.mesh.scale.setScalar(1.0);
-        entry.rim.scale.setScalar(1.0);
+        entry.outline.scale.setScalar(1.0);
       } else {
         entry.material.color.set(site.color);
         entry.mesh.scale.setScalar(1.0);
-        entry.rim.scale.setScalar(1.0);
+        entry.outline.scale.setScalar(1.0);
       }
 
-      entry.mesh.position.set(site.x, site.y, 0.012);
-      entry.rim.position.set(site.x, site.y, 0.007);
+      entry.mesh.position.set(site.x, site.y, 0);
+      entry.outline.position.set(site.x, site.y, 0);
     }
 
     if (hotSite) {
-      this.hotRingMesh.position.set(hotSite.x, hotSite.y, 0.0075);
+      this.hotRingMesh.position.set(hotSite.x, hotSite.y, 0.001);
       this.hotRingMesh.visible = true;
     } else {
       this.hotRingMesh.visible = false;
@@ -105,9 +116,9 @@ export class SitesLayer {
       entry.material.dispose();
     }
     this.siteMeshes.clear();
-    this.sphereGeometry.dispose();
-    this.rimGeometry.dispose();
-    this.rimMaterial.dispose();
+    this.bipyramidGeometry.dispose();
+    this.edgeGeometry.dispose();
+    this.edgeMaterial.dispose();
     this.hotRingGeometry.dispose();
     this.hotRingMaterial.dispose();
   }

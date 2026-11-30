@@ -156,8 +156,20 @@ export class HudController {
   }
 
   sync(snapshot: AppSnapshot): void {
-    const { sweepState, isPlaying, viewMode, showHelp, showVoronoi, showSiteLabels, spinEnabled } =
-      snapshot;
+    const {
+      sweepState,
+      isPlaying,
+      viewMode,
+      showHelp,
+      showVoronoi,
+      showDelaunay,
+      showHull,
+      showSiteCircumcircles,
+      showAllCircumcircles,
+      showSiteLabels,
+      spinEnabled,
+      hotSiteId,
+    } = snapshot;
 
     // Play/Pause button
     this.btnPlay.textContent = isPlaying ? 'Pause' : 'Play';
@@ -175,6 +187,10 @@ export class HudController {
 
     // Checkable menu items
     this.setMenuChecked('toggle-voronoi', showVoronoi);
+    this.setMenuChecked('toggle-hull', showHull);
+    this.setMenuChecked('toggle-delaunay', showDelaunay);
+    this.setMenuChecked('toggle-site-circumcircles', showSiteCircumcircles);
+    this.setMenuChecked('toggle-all-circumcircles', showAllCircumcircles);
     this.setMenuChecked('toggle-labels', showSiteLabels);
     this.setMenuChecked('toggle-spin', spinEnabled);
     this.setMenuChecked('toggle-help', showHelp);
@@ -182,7 +198,26 @@ export class HudController {
     // Bottom status bar (Teller's topological readout format)
     const { siteCount, voronoiVertexCount, voronoiEdgeCount, unboundedEdgeCount } =
       sweepState.stats;
-    this.statusCounts.textContent = `${siteCount} sites; ${voronoiVertexCount} voronoi vertices; ${voronoiEdgeCount} (${unboundedEdgeCount}) vor edges.`;
+    const parts: string[] = [
+      `${siteCount} sites; ${voronoiVertexCount} voronoi vertices; ${voronoiEdgeCount} (${unboundedEdgeCount}) vor edges`,
+    ];
+
+    const showCircles = showAllCircumcircles || showSiteCircumcircles;
+    if (showDelaunay || showCircles) {
+      parts.push(
+        `${sweepState.duals.delaunayEdgeCount} delaunay edges; ${sweepState.duals.delaunayTriangleCount} del tris`,
+      );
+    }
+    if (showCircles) {
+      const visibleCircleCount = showAllCircumcircles
+        ? sweepState.duals.circumcircles.length
+        : hotSiteId !== null
+          ? sweepState.duals.circumcircles.filter((c) => c.incidentSiteIds.includes(hotSiteId)).length
+          : 0;
+      parts.push(`${visibleCircleCount} delaunay circumcircles`);
+    }
+
+    this.statusCounts.textContent = `${parts.join('; ')}.`;
   }
 
   updateLabels(snapshot: AppSnapshot): void {
@@ -325,6 +360,18 @@ export class HudController {
     switch (action) {
       case 'toggle-voronoi':
         this.store.setShowVoronoi(!snapshot.showVoronoi);
+        break;
+      case 'toggle-hull':
+        this.store.setShowHull(!snapshot.showHull);
+        break;
+      case 'toggle-delaunay':
+        this.store.setShowDelaunay(!snapshot.showDelaunay);
+        break;
+      case 'toggle-site-circumcircles':
+        this.store.setShowSiteCircumcircles(!snapshot.showSiteCircumcircles);
+        break;
+      case 'toggle-all-circumcircles':
+        this.store.setShowAllCircumcircles(!snapshot.showAllCircumcircles);
         break;
       case 'restart-sweep':
         this.store.restartSweep();

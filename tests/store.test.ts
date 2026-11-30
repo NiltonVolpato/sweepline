@@ -72,4 +72,36 @@ describe('AppStore state transitions', () => {
     store.stepPrevEvent();
     expect(store.getSnapshot().sweepY).toBeCloseTo(firstEventY, 3);
   });
+
+  it('toggles Milestone 2 planar dual overlays and symmetrically scales bounds around origin', () => {
+    const store = new AppStore();
+    store.setShowDelaunay(true);
+    store.setShowHull(true);
+    store.setShowSiteCircumcircles(true);
+    store.setShowAllCircumcircles(true);
+
+    const toggled = store.getSnapshot();
+    expect(toggled.showDelaunay).toBe(true);
+    expect(toggled.showHull).toBe(true);
+    expect(toggled.showSiteCircumcircles).toBe(true);
+    expect(toggled.showAllCircumcircles).toBe(true);
+
+    // Scale outward symmetrically
+    store.scaleBoundsSymmetric(1.6, 1.4);
+    const expanded = store.getSnapshot().bounds;
+    expect(expanded.minX).toBeCloseTo(-1.6, 6);
+    expect(expanded.maxX).toBeCloseTo(1.6, 6);
+    expect(expanded.minY).toBeCloseTo(-1.4, 6);
+    expect(expanded.maxY).toBeCloseTo(1.4, 6);
+    // Before sweep starts, sweepY stays aligned with bottom border
+    expect(store.getSnapshot().sweepY).toBeCloseTo(-1.4, 6);
+
+    // Attempt to shrink smaller than existing sites => clamped to contain all sites
+    store.scaleBoundsSymmetric(0.05, 0.05);
+    const clamped = store.getSnapshot().bounds;
+    for (const site of store.getSnapshot().sites) {
+      expect(Math.abs(site.x)).toBeLessThan(clamped.maxX);
+      expect(Math.abs(site.y)).toBeLessThan(clamped.maxY);
+    }
+  });
 });

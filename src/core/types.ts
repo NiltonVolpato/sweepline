@@ -23,6 +23,40 @@ export interface VoronoiVertex {
   readonly y: number;
   readonly eventY: number;
   readonly siteIds: readonly [number, number, number];
+  /** All site IDs equidistant to this vertex (3 in general position, >=4 for co-circular sites), sorted CCW. */
+  readonly incidentSiteIds: readonly number[];
+}
+
+export interface DelaunayTriangle {
+  readonly siteIds: readonly [number, number, number];
+  readonly circumcenter: Point2D;
+  readonly circumradius: number;
+}
+
+export interface DelaunayEdge {
+  readonly aSiteId: number;
+  readonly bSiteId: number;
+  readonly isHullEdge: boolean;
+}
+
+export interface UniqueCircumcircle {
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+  readonly incidentSiteIds: readonly number[];
+}
+
+export interface PlanarDuals {
+  readonly triangles: readonly DelaunayTriangle[];
+  readonly edges: readonly DelaunayEdge[];
+  /** Ordered CCW boundary site IDs forming the 2D convex hull polygon. */
+  readonly hullSiteIds: readonly number[];
+  /** Ordered CCW boundary edges of the 2D convex hull. */
+  readonly hullEdges: readonly (readonly [number, number])[];
+  /** Deduplicated empty circumcircles (one per Voronoi vertex cluster). */
+  readonly circumcircles: readonly UniqueCircumcircle[];
+  readonly delaunayEdgeCount: number;
+  readonly delaunayTriangleCount: number;
 }
 
 export type VoronoiEdgeStatus = 'active' | 'completed' | 'unbounded';
@@ -74,5 +108,7 @@ export interface SweepState {
   readonly neighborsBySiteId: ReadonlyMap<number, ReadonlySet<number>>;
   /** Clipped convex Voronoi cell polygons (CCW) per site ID (from the full Voronoi diagram). */
   readonly cellsBySiteId: ReadonlyMap<number, readonly Point2D[]>;
+  /** Planar duals (Delaunay triangulation, empty circumcircles, 2D convex hull) from the full diagram. */
+  readonly duals: PlanarDuals;
   readonly stats: SweepStats;
 }

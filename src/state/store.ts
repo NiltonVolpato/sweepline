@@ -12,6 +12,10 @@ export interface AppSnapshot {
   readonly sweepSpeed: number;
   readonly hotSiteId: number | null;
   readonly showVoronoi: boolean;
+  readonly showDelaunay: boolean;
+  readonly showHull: boolean;
+  readonly showSiteCircumcircles: boolean;
+  readonly showAllCircumcircles: boolean;
   readonly showSiteLabels: boolean;
   readonly spinEnabled: boolean;
   readonly showHelp: boolean;
@@ -37,6 +41,10 @@ export class AppStore {
   private sweepSpeed = 0.36;
   private hotSiteId: number | null = null;
   private showVoronoi = true;
+  private showDelaunay = false;
+  private showHull = false;
+  private showSiteCircumcircles = false;
+  private showAllCircumcircles = false;
   private showSiteLabels = false;
   private spinEnabled = false;
   private showHelp = false;
@@ -116,6 +124,7 @@ export class AppStore {
   }
 
   resetSites(): void {
+    this.bounds = { ...DEFAULT_BOUNDS };
     this.sites = createDefaultSites();
     this.nextSiteId = this.sites.length + 1;
     this.hotSiteId = null;
@@ -238,6 +247,74 @@ export class AppStore {
     this.emit();
   }
 
+  setShowDelaunay(visible: boolean): void {
+    if (this.showDelaunay === visible) return;
+    this.showDelaunay = visible;
+    this.emit();
+  }
+
+  setShowHull(visible: boolean): void {
+    if (this.showHull === visible) return;
+    this.showHull = visible;
+    this.emit();
+  }
+
+  setShowSiteCircumcircles(visible: boolean): void {
+    if (this.showSiteCircumcircles === visible) return;
+    this.showSiteCircumcircles = visible;
+    this.emit();
+  }
+
+  setShowAllCircumcircles(visible: boolean): void {
+    if (this.showAllCircumcircles === visible) return;
+    this.showAllCircumcircles = visible;
+    this.emit();
+  }
+
+  /**
+   * Symmetrically scales the bounding frame around (0, 0) while ensuring all
+   * existing sites remain cleanly contained inside the frame.
+   */
+  scaleBoundsSymmetric(halfX: number, halfY: number): void {
+    let minHalfX = 0.35;
+    let minHalfY = 0.35;
+    const sitePadding = 0.04;
+    for (const site of this.sites) {
+      minHalfX = Math.max(minHalfX, Math.abs(site.x) + sitePadding);
+      minHalfY = Math.max(minHalfY, Math.abs(site.y) + sitePadding);
+    }
+
+    const clampedHalfX = Math.max(minHalfX, Math.min(3.0, halfX));
+    const clampedHalfY = Math.max(minHalfY, Math.min(3.0, halfY));
+
+    if (
+      Math.abs(this.bounds.maxX - clampedHalfX) < 1e-6 &&
+      Math.abs(this.bounds.maxY - clampedHalfY) < 1e-6
+    ) {
+      return;
+    }
+
+    this.bounds = {
+      minX: -clampedHalfX,
+      maxX: clampedHalfX,
+      minY: -clampedHalfY,
+      maxY: clampedHalfY,
+    };
+
+    if (!this.hasSweepStarted && !this.isPlaying) {
+      this.sweepY = this.bounds.minY;
+    }
+    this.recompute(true);
+  }
+
+  resetBounds(): void {
+    this.bounds = { ...DEFAULT_BOUNDS };
+    if (!this.hasSweepStarted && !this.isPlaying) {
+      this.sweepY = this.bounds.minY;
+    }
+    this.recompute(true);
+  }
+
   setShowSiteLabels(visible: boolean): void {
     if (this.showSiteLabels === visible) return;
     this.showSiteLabels = visible;
@@ -279,6 +356,10 @@ export class AppStore {
       sweepSpeed: this.sweepSpeed,
       hotSiteId: this.hotSiteId,
       showVoronoi: this.showVoronoi,
+      showDelaunay: this.showDelaunay,
+      showHull: this.showHull,
+      showSiteCircumcircles: this.showSiteCircumcircles,
+      showAllCircumcircles: this.showAllCircumcircles,
       showSiteLabels: this.showSiteLabels,
       spinEnabled: this.spinEnabled,
       showHelp: this.showHelp,

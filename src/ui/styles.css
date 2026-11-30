@@ -467,13 +467,17 @@ body {
 .status-hint {
   color: var(--irix-text-muted);
   font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 1140px) {
   .status-hint {
     display: none;
   }
+}
 
+@media (max-width: 760px) {
   .scrubber-wrap input[type='range'] {
     inline-size: 80px;
   }

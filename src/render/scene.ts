@@ -1,13 +1,22 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { Point2D, Site } from '../core/types.ts';
+import type { Bounds2D, Point2D, Site } from '../core/types.ts';
 import type { AppSnapshot, ViewMode } from '../state/store.ts';
+import { CircumcirclesLayer } from './layers/circumcirclesLayer.ts';
+import { DelaunayLayer } from './layers/delaunayLayer.ts';
 import { FrameLayer } from './layers/frameLayer.ts';
+import { HullLayer } from './layers/hullLayer.ts';
 import { SitesLayer } from './layers/sitesLayer.ts';
 import { SweepLayer } from './layers/sweepLayer.ts';
 import { VoronoiLayer } from './layers/voronoiLayer.ts';
 
 export type RendererBackendKind = 'WebGPU' | 'WebGL2';
+
+export interface FrameEdgeHit {
+  readonly scaleX: boolean;
+  readonly scaleY: boolean;
+  readonly cursor: string;
+}
 
 const DEFAULT_3D_POSITION = new THREE.Vector3(0, -1.55, 2.55);
 const FLAT_POSITION = new THREE.Vector3(0, -0.0005, 3.15);
@@ -31,7 +40,10 @@ export class ViewportScene {
   readonly controls: OrbitControls;
 
   private readonly frameLayer = new FrameLayer();
+  private readonly circumcirclesLayer = new CircumcirclesLayer();
+  private readonly delaunayLayer = new DelaunayLayer();
   private readonly voronoiLayer = new VoronoiLayer();
+  private readonly hullLayer = new HullLayer();
   private readonly sweepLayer = new SweepLayer();
   private readonly sitesLayer = new SitesLayer();
 
@@ -69,7 +81,8 @@ export class ViewportScene {
     this.controls.dampingFactor = 0.09;
     this.controls.minDistance = 0.7;
     this.controls.maxDistance = 12;
-    this.controls.maxPolarAngle = Math.PI * 0.495;
+    this.controls.minPolarAngle = 0.001;
+    this.controls.maxPolarAngle = Math.PI - 0.02;
     this.controls.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
       MIDDLE: THREE.MOUSE.DOLLY,
@@ -84,8 +97,8 @@ export class ViewportScene {
     });
     this.controls.update();
 
-    // Lighting for 3D sites and future paraboloid/halfspaces
-    const hemi = new THREE.HemisphereLight(0xf6f8f5, 0x454a48, 1.35);
+    // Lighting from above and below so bipyramids and future 3D meshes read cleanly from every orbit angle
+    const hemi = new THREE.HemisphereLight(0xf6f8f5, 0x525856, 1.35);
     hemi.position.set(0, 0, 6);
     this.scene.add(hemi);
 
@@ -93,9 +106,16 @@ export class ViewportScene {
     keyLight.position.set(2.5, -2.5, 5.0);
     this.scene.add(keyLight);
 
+    const underFillLight = new THREE.DirectionalLight(0xdce5ec, 0.75);
+    underFillLight.position.set(-2.2, 2.2, -4.5);
+    this.scene.add(underFillLight);
+
     // Mount geometry layers
     this.scene.add(this.frameLayer.group);
+    this.scene.add(this.circumcirclesLayer.group);
+    this.scene.add(this.delaunayLayer.group);
     this.scene.add(this.voronoiLayer.group);
+    this.scene.add(this.hullLayer.group);
     this.scene.add(this.sweepLayer.group);
     this.scene.add(this.sitesLayer.group);
 
@@ -119,9 +139,16 @@ export class ViewportScene {
 
   syncSnapshot(snapshot: AppSnapshot): void {
     this.frameLayer.update(snapshot.bounds);
+    this.circumcirclesLayer.update(snapshot);
+    this.delaunayLayer.update(snapshot);
     this.voronoiLayer.update(snapshot);
+    this.hullLayer.update(snapshot);
     this.sweepLayer.update(snapshot);
     this.sitesLayer.update(snapshot);
+  }
+
+  setFrameHovered(hovered: boolean): void {
+    this.frameLayer.setHovered(hovered);
   }
 
   setViewMode(mode: ViewMode): void {
@@ -207,7 +234,7 @@ export class ViewportScene {
     let bestDistSq = radiusPx * radiusPx;
 
     for (const site of sites) {
-      const projected = this.projectToScreen(site, 0.012);
+      const projected = this.projectToScreen(site, 0);
       if (!projected.visible) continue;
       const dx = projected.x - localX;
       const dy = projected.y - pointerY;
@@ -219,6 +246,74 @@ export class ViewportScene {
     }
 
     return bestSite;
+  }
+
+  /**
+   * Screen-space proximity hit-test against the 4 edges/corners of the orange bounding frame.
+   */
+  pickFrameEdgeAt(
+    clientX: number,
+    clientY: number,
+    bounds: Bounds2D,
+    tolerancePx = 10,
+  ): FrameEdgeHit | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+
+    const bl = this.projectToScreen({ x: bounds.minX, y: bounds.minY }, 0);
+    const br = this.projectToScreen({ x: bounds.maxX, y: bounds.minY }, 0);
+    const tr = this.projectToScreen({ x: bounds.maxX, y: bounds.maxY }, 0);
+    const tl = this.projectToScreen({ x: bounds.minX, y: bounds.maxY }, 0);
+
+    if (!bl.visible || !br.visible || !tr.visible || !tl.visible) {
+      return null;
+    }
+
+    const pointToSegDist = (
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+    ): number => {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq < 1e-6) return Math.hypot(px - ax, py - ay);
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+      return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    };
+
+    const dLeft = pointToSegDist(bl.x, bl.y, tl.x, tl.y);
+    const dRight = pointToSegDist(br.x, br.y, tr.x, tr.y);
+    const dBottom = pointToSegDist(bl.x, bl.y, br.x, br.y);
+    const dTop = pointToSegDist(tl.x, tl.y, tr.x, tr.y);
+
+    const nearVertical = Math.min(dLeft, dRight) <= tolerancePx;
+    const nearHorizontal = Math.min(dBottom, dTop) <= tolerancePx;
+
+    if (!nearVertical && !nearHorizontal) {
+      return null;
+    }
+
+    let cursor = 'move';
+    if (nearVertical && nearHorizontal) {
+      cursor =
+        (dLeft <= tolerancePx && dTop <= tolerancePx) ||
+        (dRight <= tolerancePx && dBottom <= tolerancePx)
+          ? 'nwse-resize'
+          : 'nesw-resize';
+    } else if (nearVertical) {
+      cursor = 'ew-resize';
+    } else {
+      cursor = 'ns-resize';
+    }
+
+    return {
+      scaleX: nearVertical,
+      scaleY: nearHorizontal,
+      cursor,
+    };
   }
 
   private animateCameraTo(endPos: THREE.Vector3, endTarget: THREE.Vector3): void {
@@ -252,7 +347,10 @@ export class ViewportScene {
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.frameLayer.dispose();
+    this.circumcirclesLayer.dispose();
+    this.delaunayLayer.dispose();
     this.voronoiLayer.dispose();
+    this.hullLayer.dispose();
     this.sweepLayer.dispose();
     this.sitesLayer.dispose();
     this.renderer.dispose();

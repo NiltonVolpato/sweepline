@@ -31,13 +31,26 @@
           <div id="options-menu" popover="auto" class="irix-popover">
             <div focusgroup="menu nomemory" aria-labelledby="options-trigger" class="irix-menu-list">
               <button type="button" role="menuitemcheckbox" aria-checked="true" data-action="toggle-voronoi">
-                Voronoi diagram
+                Voronoi diagram <span class="hint" aria-hidden="true">V</span>
               </button>
               <button type="button" data-action="restart-sweep">
                 Restart sweep <span class="hint" aria-hidden="true">Space</span>
               </button>
               <button type="button" data-action="complete-sweep">
                 Show completed Voronoi
+              </button>
+              <hr />
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-hull">
+                2D convex hull <span class="hint" aria-hidden="true">U</span>
+              </button>
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-delaunay">
+                Delaunay triangulation <span class="hint" aria-hidden="true">D</span>
+              </button>
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-site-circumcircles">
+                Site circumcircles
+              </button>
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-all-circumcircles">
+                All circumcircles
               </button>
               <hr />
               <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="toggle-labels">
@@ -174,9 +187,9 @@
       <footer class="bottom-bar">
         <section id="help-banner" class="help-banner" aria-label="Interaction reference" hidden>
           <div class="help-grid">
-            <div><strong class="help-key">Sites:</strong> Left-click to select hot site &amp; drag in xy · <span data-mod-key>Cmd</span>+Click plane to add · Shift+Click (or Delete) to remove</div>
-            <div><strong class="help-key">Camera:</strong> Drag background to orbit 3D · Right-drag to pan · Scroll/pinch to zoom · Click background to deselect</div>
-            <div><strong class="help-key">Sweep &amp; Views:</strong> Space Play/Pause · [ / ] Step events · F Flat 2D view · R Reset view · H Toggle help</div>
+            <div><strong class="help-key">Sites &amp; Frame:</strong> Left-click site to select &amp; drag · <span data-mod-key>Cmd</span>+Click plane to add · Shift+Click (or Delete) to remove · Drag orange border to scale xy symmetrically</div>
+            <div><strong class="help-key">Camera:</strong> Drag background to orbit 3D (including underneath z=0) · Right-drag to pan · Scroll/pinch to zoom · Click background to deselect</div>
+            <div><strong class="help-key">Shortcuts:</strong> Space Play/Pause · [ / ] Step events · V Voronoi · D Delaunay · U 2D Hull · F Flat view · R Reset view · H Help</div>
           </div>
         </section>
 
